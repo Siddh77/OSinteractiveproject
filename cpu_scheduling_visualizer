@@ -1,0 +1,386 @@
+import tkinter as tk
+from tkinter import ttk, messagebox
+from matplotlib.figure import Figure
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+
+
+#Scheduling Algorithms
+
+def fcfs(processes):
+    # processes: list of dicts with keys: pid, arrival, burst, priority
+    processes = sorted(processes, key=lambda p: (p['arrival']))
+    time = 0
+    gantt = []
+    waiting_times = {}
+    turnaround = {}
+
+    for p in processes:
+        if time < p['arrival']:
+            
+            gantt.append(('Idle', time, p['arrival']))
+            time = p['arrival']
+        start = time
+        end = start + p['burst']
+        gantt.append((p['pid'], start, end))
+        waiting_times[p['pid']] = start - p['arrival']
+        turnaround[p['pid']] = end - p['arrival']
+        time = end
+
+    avg_wait = sum(waiting_times.values()) / len(processes) if processes else 0
+    avg_tat = sum(turnaround.values()) / len(processes) if processes else 0
+    return {'gantt': gantt, 'waiting': waiting_times, 'turnaround': turnaround,
+            'avg_wait': avg_wait, 'avg_tat': avg_tat}
+
+
+def sjf_nonpreemptive(processes):
+    procs = sorted(processes, key=lambda p: (p['arrival'], p['burst']))
+    time = 0
+    gantt = []
+    waiting_times = {}
+    turnaround = {}
+    remaining = procs.copy()
+
+    while remaining:
+        
+        arrived = [p for p in remaining if p['arrival'] <= time]
+        if not arrived:
+           
+            next_arrival = min(remaining, key=lambda p: p['arrival'])
+            gantt.append(('Idle', time, next_arrival['arrival']))
+            time = next_arrival['arrival']
+            arrived = [p for p in remaining if p['arrival'] <= time]
+        
+        current = min(arrived, key=lambda p: p['burst'])
+        start = time
+        end = start + current['burst']
+        gantt.append((current['pid'], start, end))
+        waiting_times[current['pid']] = start - current['arrival']
+        turnaround[current['pid']] = end - current['arrival']
+        time = end
+        remaining.remove(current)
+
+    avg_wait = sum(waiting_times.values()) / len(processes) if processes else 0
+    avg_tat = sum(turnaround.values()) / len(processes) if processes else 0
+    return {'gantt': gantt, 'waiting': waiting_times, 'turnaround': turnaround,
+            'avg_wait': avg_wait, 'avg_tat': avg_tat}
+
+
+def priority_nonpreemptive(processes):
+    
+    procs = sorted(processes, key=lambda p: (p['arrival'], p['priority']))
+    time = 0
+    gantt = []
+    waiting_times = {}
+    turnaround = {}
+    remaining = procs.copy()
+
+    while remaining:
+        arrived = [p for p in remaining if p['arrival'] <= time]
+        if not arrived:
+            next_arrival = min(remaining, key=lambda p: p['arrival'])
+            gantt.append(('Idle', time, next_arrival['arrival']))
+            time = next_arrival['arrival']
+            arrived = [p for p in remaining if p['arrival'] <= time]
+        current = min(arrived, key=lambda p: p['priority'])
+        start = time
+        end = start + current['burst']
+        gantt.append((current['pid'], start, end))
+        waiting_times[current['pid']] = start - current['arrival']
+        turnaround[current['pid']] = end - current['arrival']
+        time = end
+        remaining.remove(current)
+
+    avg_wait = sum(waiting_times.values()) / len(processes) if processes else 0
+    avg_tat = sum(turnaround.values()) / len(processes) if processes else 0
+    return {'gantt': gantt, 'waiting': waiting_times, 'turnaround': turnaround,
+            'avg_wait': avg_wait, 'avg_tat': avg_tat}
+
+
+def round_robin(processes, quantum):
+    
+    procs = sorted(processes, key=lambda p: p['arrival'])
+    time = 0
+    gantt = []
+    waiting_times = {p['pid']: 0 for p in procs}
+    turnaround = {}
+    remaining_burst = {p['pid']: p['burst'] for p in procs}
+    queue = []
+    i = 0  
+    last_exec_time = {p['pid']: None for p in procs}
+
+    while True:
+        
+        while i < len(procs) and procs[i]['arrival'] <= time:
+            queue.append(procs[i])
+            i += 1
+        if not queue:
+            if i < len(procs):
+                
+                next_arrival = procs[i]['arrival']
+                gantt.append(('Idle', time, next_arrival))
+                time = next_arrival
+                continue
+            else:
+                break
+        current = queue.pop(0)
+        pid = current['pid']
+        
+        exec_start = time
+        exec_time = min(quantum, remaining_burst[pid])
+        exec_end = exec_start + exec_time
+        gantt.append((pid, exec_start, exec_end))
+        time = exec_end
+        remaining_burst[pid] -= exec_time
+        
+        while i < len(procs) and procs[i]['arrival'] <= time:
+            queue.append(procs[i])
+            i += 1
+        if remaining_burst[pid] > 0:
+            
+            queue.append(current)
+        else:
+            
+            turnaround[pid] = time - current['arrival']
+
+        if all(remaining_burst[p['pid']] == 0 for p in procs):
+            break
+
+    for p in procs:
+        pid = p['pid']
+        waiting_times[pid] = turnaround.get(pid, 0) - p['burst']
+
+    avg_wait = sum(waiting_times.values()) / len(procs) if procs else 0
+    avg_tat = sum(turnaround.values()) / len(procs) if procs else 0
+    return {'gantt': gantt, 'waiting': waiting_times, 'turnaround': turnaround,
+            'avg_wait': avg_wait, 'avg_tat': avg_tat}
+
+
+#GUI Application 
+
+class CPUSchedulerApp(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title('CPU Scheduling Visualizer')
+        self.geometry('1000x700')
+        self.processes = []  # list of dicts
+
+        self.create_widgets()
+
+    def create_widgets(self):
+        frm = ttk.Frame(self)
+        frm.pack(side=tk.TOP, fill=tk.X, padx=8, pady=8)
+
+        # Input fields
+        ttk.Label(frm, text='PID').grid(row=0, column=0, padx=4)
+        self.pid_entry = ttk.Entry(frm, width=8)
+        self.pid_entry.grid(row=0, column=1, padx=4)
+
+        ttk.Label(frm, text='Arrival').grid(row=0, column=2, padx=4)
+        self.arrival_entry = ttk.Entry(frm, width=8)
+        self.arrival_entry.grid(row=0, column=3, padx=4)
+
+        ttk.Label(frm, text='Burst').grid(row=0, column=4, padx=4)
+        self.burst_entry = ttk.Entry(frm, width=8)
+        self.burst_entry.grid(row=0, column=5, padx=4)
+
+        ttk.Label(frm, text='Priority').grid(row=0, column=6, padx=4)
+        self.priority_entry = ttk.Entry(frm, width=8)
+        self.priority_entry.grid(row=0, column=7, padx=4)
+
+        add_btn = ttk.Button(frm, text='Add Process', command=self.add_process)
+        add_btn.grid(row=0, column=8, padx=6)
+
+        remove_btn = ttk.Button(frm, text='Remove Selected', command=self.remove_selected)
+        remove_btn.grid(row=0, column=9, padx=6)
+
+        clear_btn = ttk.Button(frm, text='Clear All', command=self.clear_all)
+        clear_btn.grid(row=0, column=10, padx=6)
+
+        # Process list
+        self.tree = ttk.Treeview(self, columns=('PID', 'Arrival', 'Burst', 'Priority'), show='headings', height=6)
+        for col in ('PID', 'Arrival', 'Burst', 'Priority'):
+            self.tree.heading(col, text=col)
+            self.tree.column(col, width=100)
+        self.tree.pack(padx=8, pady=8)
+
+        # Algorithm selection
+        algo_frame = ttk.Frame(self)
+        algo_frame.pack(fill=tk.X, padx=8)
+        ttk.Label(algo_frame, text='Algorithm:').grid(row=0, column=0, padx=4)
+        self.algo_var = tk.StringVar(value='FCFS')
+        algo_menu = ttk.Combobox(algo_frame, textvariable=self.algo_var, state='readonly', values=['FCFS', 'SJF', 'Priority', 'Round Robin'])
+        algo_menu.grid(row=0, column=1, padx=4)
+
+        ttk.Label(algo_frame, text='Quantum (for RR):').grid(row=0, column=2, padx=4)
+        self.quantum_entry = ttk.Entry(algo_frame, width=8)
+        self.quantum_entry.grid(row=0, column=3, padx=4)
+        self.quantum_entry.insert(0, '2')
+
+        run_btn = ttk.Button(algo_frame, text='Run', command=self.run_simulation)
+        run_btn.grid(row=0, column=4, padx=6)
+
+        # Stats and chart area
+        bottom = ttk.Frame(self)
+        bottom.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
+
+        stats_frame = ttk.LabelFrame(bottom, text='Statistics', width=300)
+        stats_frame.pack(side=tk.LEFT, fill=tk.Y, padx=6, pady=6)
+
+        self.stats_text = tk.Text(stats_frame, width=36, height=20, state=tk.DISABLED)
+        self.stats_text.pack(padx=6, pady=6)
+
+        chart_frame = ttk.LabelFrame(bottom, text='Gantt Chart')
+        chart_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=6, pady=6)
+        self.chart_frame = chart_frame
+
+        # Prepare matplotlib Figure
+        self.fig = Figure(figsize=(6, 4), dpi=100)
+        self.ax = self.fig.add_subplot(111)
+        self.canvas = FigureCanvasTkAgg(self.fig, master=self.chart_frame)
+        self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
+
+    def add_process(self):
+        pid = self.pid_entry.get().strip()
+        arrival = self.arrival_entry.get().strip()
+        burst = self.burst_entry.get().strip()
+        priority = self.priority_entry.get().strip()
+        if not pid:
+            messagebox.showerror('Input Error', 'PID is required')
+            return
+        try:
+            arrival = int(arrival) if arrival != '' else 0
+            burst = int(burst)
+            priority = int(priority) if priority != '' else 0
+        except ValueError:
+            messagebox.showerror('Input Error', 'Arrival, Burst and Priority must be integers')
+            return
+        # check PID uniqueness
+        if any(p['pid'] == pid for p in self.processes):
+            messagebox.showerror('Input Error', 'PID must be unique')
+            return
+        proc = {'pid': pid, 'arrival': arrival, 'burst': burst, 'priority': priority}
+        self.processes.append(proc)
+        self.tree.insert('', tk.END, values=(pid, arrival, burst, priority))
+        # clear entries
+        self.pid_entry.delete(0, tk.END)
+        self.arrival_entry.delete(0, tk.END)
+        self.burst_entry.delete(0, tk.END)
+        self.priority_entry.delete(0, tk.END)
+
+    def remove_selected(self):
+        sel = self.tree.selection()
+        if not sel:
+            return
+        for item in sel:
+            vals = self.tree.item(item, 'values')
+            pid = vals[0]
+            self.processes = [p for p in self.processes if p['pid'] != pid]
+            self.tree.delete(item)
+
+    def clear_all(self):
+        self.processes = []
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+        self.ax.clear()
+        self.canvas.draw()
+        self.stats_text.configure(state=tk.NORMAL)
+        self.stats_text.delete('1.0', tk.END)
+        self.stats_text.configure(state=tk.DISABLED)
+
+    def run_simulation(self):
+        if not self.processes:
+            messagebox.showerror('No Processes', 'Add at least one process')
+            return
+        algo = self.algo_var.get()
+        procs = [p.copy() for p in self.processes]
+        # validate arrivals and bursts
+        for p in procs:
+            if p['burst'] <= 0:
+                messagebox.showerror('Input Error', f"Burst for PID {p['pid']} must be > 0")
+                return
+            if p['arrival'] < 0:
+                messagebox.showerror('Input Error', f"Arrival for PID {p['pid']} must be >= 0")
+                return
+
+        if algo == 'FCFS':
+            result = fcfs(procs)
+        elif algo == 'SJF':
+            result = sjf_nonpreemptive(procs)
+        elif algo == 'Priority':
+            result = priority_nonpreemptive(procs)
+        elif algo == 'Round Robin':
+            try:
+                q = int(self.quantum_entry.get())
+                if q <= 0:
+                    raise ValueError
+            except ValueError:
+                messagebox.showerror('Input Error', 'Quantum must be a positive integer')
+                return
+            result = round_robin(procs, q)
+        else:
+            messagebox.showerror('Not Implemented', 'Selected algorithm not implemented')
+            return
+
+        self.display_stats(result)
+        self.draw_gantt(result['gantt'])
+
+    def display_stats(self, result):
+        self.stats_text.configure(state=tk.NORMAL)
+        self.stats_text.delete('1.0', tk.END)
+        self.stats_text.insert(tk.END, f"Average Waiting Time: {result['avg_wait']:.2f}\n")
+        self.stats_text.insert(tk.END, f"Average Turnaround Time: {result['avg_tat']:.2f}\n\n")
+        self.stats_text.insert(tk.END, 'Per-process stats:\n')
+        pids = sorted(result['waiting'].keys(), key=lambda x: str(x))
+        for pid in pids:
+            wt = result['waiting'][pid]
+            tat = result['turnaround'].get(pid, wt + next((p['burst'] for p in self.processes if p['pid'] == pid), 0))
+            self.stats_text.insert(tk.END, f"PID {pid}: Waiting = {wt}, Turnaround = {tat}\n")
+        self.stats_text.configure(state=tk.DISABLED)
+
+    def draw_gantt(self, gantt):
+        self.ax.clear()
+        if not gantt:
+            self.canvas.draw()
+            return
+        # gather unique PIDs for y positions (exclude Idle)
+        pids = [g[0] for g in gantt if g[0] != 'Idle']
+        unique = []
+        for pid in pids:
+            if pid not in unique:
+                unique.append(pid)
+        y_pos = {pid: i for i, pid in enumerate(unique[::-1])}  # reverse for display
+
+        for entry in gantt:
+            pid, start, end = entry
+            if pid == 'Idle':
+                # plot idle on a separate row below processes
+                y = -1
+                self.ax.barh(y, end - start, left=start, height=0.6, edgecolor='black', alpha=0.3)
+                self.ax.text((start + end) / 2, y, 'Idle', va='center', ha='center')
+            else:
+                y = y_pos[pid]
+                self.ax.barh(y, end - start, left=start, height=0.6, edgecolor='black')
+                self.ax.text((start + end) / 2, y, str(pid), va='center', ha='center', color='white')
+
+        # set y ticks
+        yticks = list(y_pos.values())
+        ylabels = list(y_pos.keys())
+        # include idle if present
+        if any(g[0] == 'Idle' for g in gantt):
+            yticks = [-1] + yticks
+            ylabels = ['Idle'] + ylabels
+        self.ax.set_yticks(yticks)
+        self.ax.set_yticklabels(ylabels)
+        self.ax.set_xlabel('Time')
+        self.ax.set_title('Gantt Chart')
+        self.ax.grid(axis='x', linestyle='--', alpha=0.3)
+        # set x limits
+        start_times = [s for (_, s, _) in gantt]
+        end_times = [e for (_, _, e) in gantt]
+        self.ax.set_xlim(min(start_times) - 1 if start_times else 0, max(end_times) + 1 if end_times else 1)
+        self.canvas.draw()
+
+
+if __name__ == '__main__':
+    app = CPUSchedulerApp()
+    app.mainloop()
